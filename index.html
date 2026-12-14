@@ -2,247 +2,638 @@
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- 구글 검색 색인 제외 -->
     <meta name="googlebot" content="noindex" />
     <title>Interactive-Earth-Globe</title>
-    
+
     <style>
-        /* HTML 및 body 기본 스타일 */
-        body { 
-            margin: 0; 
-            background-color: #000000; /* 검은색 배경 유지 */
-            color: white; 
-            font-family: sans-serif;
-            overflow: hidden; 
-            height: 100vh;
+        :root { --bg: rgba(20, 28, 36, .88); --fg: #e8eef2; --ac: #ffffff; }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; }
+        body {
+            background: #000;
+            color: #fff;
+            font-family: system-ui, -apple-system, "Noto Sans KR", "Malgun Gothic", sans-serif;
+            overflow: hidden;
             width: 100vw;
+            height: 100vh;
+            height: 100dvh; /* 모바일 주소창 대응 */
         }
-        /* React 애플리케이션 루트 스타일 */
-        #root { 
-            position: absolute; 
-            top: 0;
-            left: 0;
-            display: flex; 
-            flex-direction: column;
-            justify-content: center; 
-            align-items: center; 
-            height: 100%;
-            width: 100%;
-            pointer-events: none; 
-        }
-        /* 캔버스를 담을 div */
-        .globe-container {
-            width: 100%;
-            height: 100%;
-            pointer-events: auto; 
-        }
-        /* 정보 표시 영역 */
+        #root { position: absolute; inset: 0; }
+        .globe-container { position: absolute; inset: 0; touch-action: none; }
+        .globe-container canvas { display: block; touch-action: none; }
+
+        /* 상단 안내: 좌상단 반투명 패널 (굵은 제목 + 작은 설명) */
         .info {
             position: absolute;
-            top: 20px;
-            left: 50%;
-            transform: translateX(-50%);
-            text-align: center;
-            z-index: 10;
+            top: calc(10px + env(safe-area-inset-top));
+            left: max(10px, env(safe-area-inset-left));
+            right: max(10px, env(safe-area-inset-right));
+            max-width: 430px;
+            background: var(--bg); color: var(--fg);
+            padding: 8px 12px; border-radius: 12px;
+            font-size: 13px; line-height: 1.4;
+            z-index: 10; pointer-events: none;
+            transition: opacity .3s ease-in-out;
+        }
+        .info small { display: block; opacity: .75; font-size: 10.5px; margin-top: 2px; }
+        .info.hidden { opacity: 0; }
+
+        /* 하단 도킹 영역: 카드 + 버튼 바를 항상 같은 위치/폭으로 고정 */
+        .dock {
+            position: absolute;
+            left: max(10px, env(safe-area-inset-left));
+            right: max(10px, env(safe-area-inset-right));
+            bottom: calc(10px + env(safe-area-inset-bottom));
+            z-index: 20;
+            display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
             pointer-events: none;
-            transition: opacity 0.3s ease-in-out; 
         }
-        /* 숨김 상태 */
-        .info.hidden {
-            opacity: 0;
-            visibility: hidden;
+        .dock > * { pointer-events: auto; }
+        .card {
+            position: relative;
+            max-width: 100%;
+            display: flex; flex-direction: column; gap: 2px;
+            padding: 10px 40px 10px 14px;
+            border-radius: 14px;
+            background: var(--bg); color: var(--fg);
+            font-size: 14px;
         }
+        .card span { opacity: .75; font-size: 13px; }
+        .legend {
+            display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+            max-width: 100%; padding: 5px 10px; border-radius: 10px;
+            background: var(--bg); color: var(--fg); font-size: 11.5px;
+        }
+        .legend .lg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+        .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
+        .card .clock { opacity: 1; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+        .card .x {
+            position: absolute; top: 4px; right: 4px;
+            width: 32px; height: 32px;
+            font-size: 20px; line-height: 1;
+            color: #fff; background: none; border: 0; cursor: pointer;
+        }
+        /* 버튼 바: 한 줄 고정, 넘치면 가로 스크롤. 버튼은 "이모지 + 텍스트" 한 덩어리 */
+        .toolbar {
+            width: calc(100% + 6px); padding: 3px; margin: -3px; /* 포커스 윤곽이 스크롤 영역에 잘리지 않도록 여백 */
+            display: flex; gap: 6px;
+            overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+        }
+        .toolbar::-webkit-scrollbar { display: none; }
+        /* 가로로 더 스크롤할 수 있는 쪽 가장자리를 흐리게 처리해 숨은 버튼이 있음을 알림 */
+        .toolbar.fade-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+        .toolbar.fade-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+        .toolbar.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+        .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+        .toolbar button {
+            flex: none;
+            border: 0; border-radius: 20px; padding: 9px 14px;
+            background: var(--bg); color: var(--fg);
+            font: inherit; font-size: 13px; white-space: nowrap;
+            cursor: pointer;
+        }
+        .toolbar button[aria-pressed="true"], .toolbar button:active { background: var(--ac); color: #111; }
+        .toolbar button:disabled { opacity: .4; cursor: default; }
+        .toolbar button:focus-visible, .card .x:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+        .readout {
+            position: absolute;
+            top: calc(12px + env(safe-area-inset-top));
+            right: max(12px, env(safe-area-inset-right));
+            font-size: 13px; opacity: .8; z-index: 10;
+            pointer-events: none; font-variant-numeric: tabular-nums;
+        }
+        @media (hover: none) { .readout { display: none; } }
+
+        @media (max-width: 639px) { .readout { display: none; } }
+        /* 폰 가로 등 높이가 낮은 화면: 카드만 약간 작게 */
+        @media (max-height: 500px) and (orientation: landscape) {
+            .card { padding: 6px 36px 6px 12px; font-size: 13px; }
+        }
+
+        .status {
+            position: absolute; inset: 0; z-index: 30;
+            display: grid; place-items: center; text-align: center;
+            padding: 24px; font-size: 16px; pointer-events: none;
+        }
+        .status.error { color: #ff9b9b; }
+
+        @media (prefers-reduced-motion: reduce) { .info { transition: none; } }
     </style>
-    
-    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script> 
+
+    <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 </head>
 <body>
     <div id="root"></div>
 
-    <script type="text/javascript">
-        const { useRef, useEffect } = React;
-        const EARTH_TEXTURE_URL = 'https://threejs.org/examples/textures/land_ocean_ice_cloud_2048.jpg';
+    <script>
+        const { useRef, useEffect, useState } = React;
+        const h = React.createElement;
 
-        // 별(Points) 지오메트리를 생성하는 함수
-        function createStars() {
-            const starGeometry = new THREE.BufferGeometry();
-            const starCount = 10000;
-            const positions = new Float32Array(starCount * 3);
-            const range = 500; 
+        // 텍스처 주소: 버전(r128)이 고정된 jsDelivr 우선, 실패하면 threejs.org로 대체.
+        // 저장소에 파일을 직접 두려면 './textures/'를 배열 맨 앞에 추가하세요.
+        const TEX_BASES = [
+            'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/textures/planets/',
+            'https://threejs.org/examples/textures/planets/'
+        ];
+        const R = 2;                                  // 지구 반지름
+        const MOON_R = R * 3475 / 12742;              // 달 반지름: 지름비 약 3.67:1, 부피비 약 49:1
+        const TILT = 23.5 * Math.PI / 180;            // 자전축 기울기
+        const FIXED_SUN = new THREE.Vector3(5, 3, 5).normalize();
+        const HOME_DIR = new THREE.Vector3(2, 0, 15).normalize();
 
-            for (let i = 0; i < starCount; i++) {
-                // X, Y, Z 좌표를 -range/2 ~ +range/2 범위에서 랜덤하게 설정
-                positions[i * 3] = (Math.random() - 0.5) * range;
-                positions[i * 3 + 1] = (Math.random() - 0.5) * range;
-                positions[i * 3 + 2] = (Math.random() - 0.5) * range;
-            }
+        const isTouch = window.matchMedia('(pointer: coarse)').matches;
+        const DEFAULTS = { auto: false, clouds: true, night: true, realtime: false, moon: true, cities: true, grid: false };
+        const OPTS = [['auto', '🔄', '자동 회전'], ['clouds', '☁️', '구름'], ['night', '🌃', '야경'], ['realtime', '☀️', '실시간 태양'], ['moon', '🌙', '달'], ['cities', '📍', '도시'], ['grid', '🌐', '위경도선']];
 
-            starGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-            
-            const starMaterial = new THREE.PointsMaterial({
-                color: 0xffffff,
-                size: 0.5,
-                sizeAttenuation: true 
-            });
+        // UTC 오프셋(서머타임 미적용 표준시)별 대표 도시 38곳
+        // [도시, 영문, 위도, 경도, 오프셋(분), 국가]
+        const CITIES = [
+            ['베이커 섬', 'Baker Island', 0.19, -176.48, -720, '미국령(무인도)'],
+            ['파고파고', 'Pago Pago', -14.28, -170.70, -660, '미국령 사모아'],
+            ['호놀룰루', 'Honolulu', 21.31, -157.86, -600, '미국'],
+            ['타이오하에', 'Taiohae', -8.91, -140.10, -570, '프랑스령 폴리네시아'],
+            ['앵커리지', 'Anchorage', 61.22, -149.90, -540, '미국'],
+            ['로스앤젤레스', 'Los Angeles', 34.05, -118.24, -480, '미국'],
+            ['덴버', 'Denver', 39.74, -104.99, -420, '미국'],
+            ['멕시코시티', 'Mexico City', 19.43, -99.13, -360, '멕시코'],
+            ['뉴욕', 'New York', 40.71, -74.01, -300, '미국'],
+            ['카라카스', 'Caracas', 10.48, -66.90, -240, '베네수엘라'],
+            ['세인트존스', "St. John's", 47.56, -52.71, -210, '캐나다'],
+            ['상파울루', 'São Paulo', -23.55, -46.63, -180, '브라질'],
+            ['페르난두지노로냐', 'Fernando de Noronha', -3.85, -32.42, -120, '브라질'],
+            ['프라이아', 'Praia', 14.93, -23.51, -60, '카보베르데'],
+            ['런던', 'London', 51.51, -0.13, 0, '영국'],
+            ['파리', 'Paris', 48.86, 2.35, 60, '프랑스'],
+            ['카이로', 'Cairo', 30.04, 31.24, 120, '이집트'],
+            ['모스크바', 'Moscow', 55.76, 37.62, 180, '러시아'],
+            ['테헤란', 'Tehran', 35.69, 51.39, 210, '이란'],
+            ['두바이', 'Dubai', 25.20, 55.27, 240, '아랍에미리트'],
+            ['카불', 'Kabul', 34.53, 69.17, 270, '아프가니스탄'],
+            ['카라치', 'Karachi', 24.86, 67.01, 300, '파키스탄'],
+            ['뉴델리', 'New Delhi', 28.61, 77.21, 330, '인도'],
+            ['카트만두', 'Kathmandu', 27.72, 85.32, 345, '네팔'],
+            ['다카', 'Dhaka', 23.81, 90.41, 360, '방글라데시'],
+            ['양곤', 'Yangon', 16.87, 96.20, 390, '미얀마'],
+            ['방콕', 'Bangkok', 13.76, 100.50, 420, '태국'],
+            ['베이징', 'Beijing', 39.90, 116.41, 480, '중국'],
+            ['유클라', 'Eucla', -31.68, 128.88, 525, '호주'],
+            ['서울', 'Seoul', 37.57, 126.98, 540, '대한민국'],
+            ['애들레이드', 'Adelaide', -34.93, 138.60, 570, '호주'],
+            ['시드니', 'Sydney', -33.87, 151.21, 600, '호주'],
+            ['로드하우 섬', 'Lord Howe Island', -31.55, 159.08, 630, '호주'],
+            ['누메아', 'Nouméa', -22.28, 166.46, 660, '뉴칼레도니아(프랑스령)'],
+            ['오클랜드', 'Auckland', -36.85, 174.76, 720, '뉴질랜드'],
+            ['채텀 제도', 'Chatham Islands', -43.95, -176.56, 765, '뉴질랜드'],
+            ['누쿠알로파', "Nuku'alofa", -21.14, -175.20, 780, '통가'],
+            ['키리티마티', 'Kiritimati', 1.87, -157.40, 840, '키리바시']
+        ];
+        const pad2 = n => String(n).padStart(2, '0');
+        const fmtOffset = m => 'UTC' + (m < 0 ? '-' : '+') + Math.floor(Math.abs(m) / 60) + (Math.abs(m) % 60 ? ':' + pad2(Math.abs(m) % 60) : '');
+        // 현지 시각 = UTC 시각 + 오프셋 (서머타임 미적용)
+        const fmtClock = (now, off) => {
+            const d = new Date(now + off * 60000);
+            return pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()) + ':' + pad2(d.getUTCSeconds()) +
+                ' · ' + (d.getUTCMonth() + 1) + '월 ' + d.getUTCDate() + '일 (' + '일월화수목금토'[d.getUTCDay()] + ')';
+        };
 
-            const starField = new THREE.Points(starGeometry, starMaterial);
-            return starField;
+        const fmtLat = v => (v >= 0 ? '북위 ' : '남위 ') + Math.abs(v).toFixed(1) + '°';
+        const fmtLon = v => (v >= 0 ? '동경 ' : '서경 ') + Math.abs(v).toFixed(1) + '°';
+
+        // 위도/경도 → SphereGeometry 로컬 좌표 (경도 0°가 +x, 동경 90°가 -z)
+        function latLonToVec(lat, lon, r) {
+            const p = lat * Math.PI / 180, l = lon * Math.PI / 180;
+            return new THREE.Vector3(r * Math.cos(p) * Math.cos(l), r * Math.sin(p), -r * Math.cos(p) * Math.sin(l));
         }
-        
-        const EarthGlobe = () => {
-            const mountRef = useRef(null);
-            
-            useEffect(() => {
-                const currentMount = mountRef.current;
-                if (!currentMount) return;
 
-                let width = window.innerWidth;
-                let height = window.innerHeight;
+        // 별: 구면 껍질 분포 + 밝기/색조 다양화
+        function createStars() {
+            const n = 10000, pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+            for (let i = 0; i < n; i++) {
+                const r = 150 + Math.random() * 150, u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2;
+                const s = Math.sqrt(1 - u * u), b = 0.35 + Math.random() * 0.65, t = Math.random();
+                pos.set([r * s * Math.cos(a), r * u, r * s * Math.sin(a)], i * 3);
+                col.set([b * (0.85 + 0.15 * t), b * 0.92, b * (1 - 0.15 * t)], i * 3);
+            }
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+            return new THREE.Points(g, new THREE.PointsMaterial({ size: 0.5, sizeAttenuation: true, vertexColors: true }));
+        }
+
+        const EarthGlobe = () => {
+            const mountRef = useRef(null), optsRef = useRef(DEFAULTS), apiRef = useRef({}), hoverRef = useRef(null);
+            const [opts, setOpts] = useState(DEFAULTS);
+            const [infoHidden, setInfoHidden] = useState(false);
+            const [progress, setProgress] = useState(0);
+            const [loading, setLoading] = useState(true);
+            const [error, setError] = useState('');
+            const [selected, setSelected] = useState(null);
+            const [now, setNow] = useState(Date.now());
+            const toolbarRef = useRef(null);
+            const [edge, setEdge] = useState({ l: false, r: false });
+            useEffect(() => {
+                const el = toolbarRef.current;
+                if (!el) return;
+                const upd = () => {
+                    const l = el.scrollLeft > 2, r = el.scrollWidth - el.clientWidth - el.scrollLeft > 2;
+                    setEdge(e => (e.l === l && e.r === r ? e : { l, r }));
+                };
+                upd();
+                el.addEventListener('scroll', upd, { passive: true });
+                window.addEventListener('resize', upd);
+                const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(upd) : null;
+                if (ro) ro.observe(el);
+                return () => { el.removeEventListener('scroll', upd); window.removeEventListener('resize', upd); if (ro) ro.disconnect(); };
+            }, []);
+            useEffect(() => {
+                if (!selected) return;
+                setNow(Date.now());
+                const t = setInterval(() => setNow(Date.now()), 1000);
+                return () => clearInterval(t);
+            }, [selected]);
+            optsRef.current = opts;
+
+            useEffect(() => {
+                const mount = mountRef.current;
+                if (!mount) return;
+
+                let renderer;
+                try {
+                    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+                } catch (e) {
+                    setError('이 브라우저에서는 WebGL을 사용할 수 없습니다. 다른 브라우저로 열어 주세요.');
+                    setLoading(false);
+                    return;
+                }
+                let width = mount.clientWidth || window.innerWidth, height = mount.clientHeight || window.innerHeight;
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                renderer.setClearColor(0x000000, 0);
+                renderer.setSize(width, height);
+                const canvas = renderer.domElement;
+                mount.appendChild(canvas);
 
                 const scene = new THREE.Scene();
-                const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000); 
-                camera.position.set(2, 0, 15); // 최대 축소 상태로 시작
+                const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 2000);
+                camera.position.set(2, 0, 15);
+                // 세로로 아주 긴 화면에서도 최대 축소 시 지구(+대기)가 좌우로 잘리지 않도록 시야각 보정
+                const fitFov = () => {
+                    const a = width / height;
+                    camera.fov = Math.max(45, 2 * Math.atan(2.4 / (15 * a)) * 180 / Math.PI);
+                    camera.aspect = a;
+                    camera.updateProjectionMatrix();
+                };
+                fitFov();
 
-                const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-                renderer.setClearColor(0x000000, 0); 
-                renderer.setSize(width, height); 
-                const canvas = renderer.domElement;
-                currentMount.appendChild(canvas);
+                scene.add(new THREE.AmbientLight(0x444444));
+                const sunLight = new THREE.DirectionalLight(0xffffff, 1.5);
+                scene.add(sunLight);
+                const sun = FIXED_SUN.clone();
 
-                // --- 조명 설정 ---
-                const ambientLight = new THREE.AmbientLight(0x444444);
-                scene.add(ambientLight);
-                
-                const directionalLight = new THREE.DirectionalLight(0xffffff, 1.5);
-                directionalLight.position.set(5, 3, 5);
-                scene.add(directionalLight);
-                
-                // 별 배경 추가
                 const stars = createStars();
-                scene.add(stars); 
+                scene.add(stars);
 
-                // --- 궤도 컨트롤러 설정 ---
+                // --- 컨트롤 ---
                 const controls = new THREE.OrbitControls(camera, canvas);
                 controls.enableDamping = true;
                 controls.dampingFactor = 0.25;
-                controls.minDistance = 2.5; 
+                controls.enablePan = false;
+                controls.minDistance = 2.5;
                 controls.maxDistance = 15;
-                
-                // 마우스 우클릭(Pan) 기능 비활성화
-                controls.mouseButtons = {
-                    LEFT: THREE.MOUSE.ROTATE,
-                    MIDDLE: THREE.MOUSE.DOLLY,
-                    RIGHT: null 
-                };
+                controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: null };
 
-                // --- UI 반응 (info 숨기기) ---
-                const infoElement = document.getElementById('info-container');
-                
-                const handleControlsStart = () => {
-                    if (infoElement) {
-                        // 조작 시작 시 info 영역 숨기기 (드래그/터치)
-                        infoElement.classList.add('hidden');
-                    }
-                };
-                
-                const handleWheel = () => {
-                    if (infoElement) {
-                        // 휠 스크롤 (줌) 시 info 영역 숨기기
-                        infoElement.classList.add('hidden');
-                    }
-                };
+                // --- 안내 문구: 조작 시 숨김, 4초 무조작 후 다시 표시 ---
+                let idle, fly = null;
+                const showLater = () => { clearTimeout(idle); idle = setTimeout(() => setInfoHidden(false), 4000); };
+                controls.addEventListener('start', () => { clearTimeout(idle); setInfoHidden(true); fly = null; });
+                controls.addEventListener('end', showLater);
 
-                controls.addEventListener('start', handleControlsStart);
-                canvas.addEventListener('wheel', handleWheel);
+                // --- 지구 ---
+                const earthGroup = new THREE.Group();
+                earthGroup.rotation.x = TILT;
+                scene.add(earthGroup);
 
-                // --- 텍스처 로더 및 지구 생성 ---
-                const textureLoader = new THREE.TextureLoader();
-                
-                textureLoader.load(EARTH_TEXTURE_URL, (texture) => {
-                    
-                    const material = new THREE.MeshPhongMaterial({
-                        map: texture,
-                        specular: 0x333333, 
-                        shininess: 15,
-                    });
+                const earthMat = new THREE.MeshPhongMaterial({ specular: 0x333333, shininess: 15, normalScale: new THREE.Vector2(0.85, 0.85) });
+                const earth = new THREE.Mesh(new THREE.SphereGeometry(R, 96, 96), earthMat);
+                earth.visible = false; // 텍스처 로드 전 숨김
+                earthGroup.add(earth);
 
-                    const geometry = new THREE.SphereGeometry(2, 64, 64);
-                    const earthMesh = new THREE.Mesh(geometry, material);
-                    
-                    const inclination = 23.5 * Math.PI / 180;
-                    earthMesh.rotation.x = inclination;
-                    
-                    scene.add(earthMesh);
+                // 도시 마커 (지구와 함께 회전)
+                const cityGroup = new THREE.Group();
+                // 📌 형태의 핀 마커: 둥근 납작 머리 + 테이퍼 몸통 + 금속 받침 + 바늘, 바늘 끝이 지표면에 수직으로 꽂힌다.
+                // 기본 노란색, 선택되면 빨간색. 눈에 보이지 않는 큰 구가 터치/클릭 영역 역할을 한다.
+                const PIN_COLOR = 0xffd21f, PIN_SELECTED = 0xff2a2a;
+                const setPin = (head, hex) => { head.material.color.setHex(hex); head.material.emissive.setHex(hex).multiplyScalar(0.5); };
+                const capGeo = new THREE.CylinderGeometry(0.034, 0.034, 0.012, 24);
+                const bodyGeo = new THREE.CylinderGeometry(0.02, 0.03, 0.05, 20);
+                const plateGeo = new THREE.CylinderGeometry(0.034, 0.034, 0.006, 24);
+                const needleGeo = new THREE.CylinderGeometry(0.006, 0.0015, 0.068, 8);
+                const metalMat = new THREE.MeshLambertMaterial({ color: 0xcfd3d8, emissive: 0x444444 });
+                const markers = CITIES.map(c => {
+                    const up = latLonToVec(c[2], c[3], 1);
+                    const east = new THREE.Vector3(0, 1, 0).cross(up).normalize();
+                    const m = new THREE.Group();
+                    m.position.copy(up).multiplyScalar(R - 0.005);
+                    m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(east, up, east.clone().cross(up)));
+                    m.userData.city = c;
+                    const pin = new THREE.Group();
+                    pin.rotation.z = 0; // 구 표면에 수직으로 꽂음
+                    const headMat = new THREE.MeshLambertMaterial();
+                    const cap = new THREE.Mesh(capGeo, headMat); cap.position.y = 0.13;
+                    const body = new THREE.Mesh(bodyGeo, headMat); body.position.y = 0.099;
+                    const plate = new THREE.Mesh(plateGeo, metalMat); plate.position.y = 0.071;
+                    const needle = new THREE.Mesh(needleGeo, metalMat); needle.position.y = 0.034;
+                    setPin(cap, PIN_COLOR);
+                    m.userData.head = cap;
+                    const hit = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), new THREE.MeshBasicMaterial({ visible: false }));
+                    hit.position.y = 0.075;
+                    hit.userData.marker = m;
+                    pin.add(needle, plate, body, cap, hit);
+                    m.add(pin);
+                    cityGroup.add(m);
+                    return hit;
                 });
-                
-                // --- 반응형 처리 함수 ---
-                const onWindowResize = () => {
-                    width = window.innerWidth;
-                    height = window.innerHeight;
-                    
-                    camera.aspect = width / height;
-                    camera.updateProjectionMatrix();
+                earth.add(cityGroup);
 
+                // 위경도 오버레이: 15° 격자(흰색 반투명) + 적도(빨강)·본초자오선(청록) 강조선. 지구와 함께 회전.
+                const gridGroup = new THREE.Group();
+                gridGroup.visible = false;
+                earth.add(gridGroup);
+                {
+                    const GR = R * 1.006, pts = [];
+                    const seg = (a, b) => pts.push(a.x, a.y, a.z, b.x, b.y, b.z);
+                    for (let lat = -75; lat <= 75; lat += 15) {
+                        if (lat === 0) continue; // 적도는 따로 강조
+                        for (let lon = 0; lon < 360; lon += 5) seg(latLonToVec(lat, lon, GR), latLonToVec(lat, lon + 5, GR));
+                    }
+                    for (let lon = -165; lon <= 180; lon += 15) {
+                        if (lon === 0) continue; // 본초자오선은 따로 강조
+                        for (let lat = -90; lat < 90; lat += 5) seg(latLonToVec(lat, lon, GR), latLonToVec(lat + 5, lon, GR));
+                    }
+                    const g = new THREE.BufferGeometry();
+                    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+                    gridGroup.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3 })));
+                    const tube = (points, closed, color) => gridGroup.add(new THREE.Mesh(
+                        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, closed), 256, 0.008, 6, closed),
+                        new THREE.MeshBasicMaterial({ color })));
+                    const eq = [], pm = [];
+                    for (let i = 0; i < 180; i++) eq.push(latLonToVec(0, i * 2, GR * 1.001));
+                    for (let lat = -90; lat <= 90; lat += 2) pm.push(latLonToVec(lat, 0, GR * 1.001));
+                    tube(eq, true, 0xff6b6b);
+                    tube(pm, false, 0x5ad1ff);
+                }
+
+                // 대기 글로우
+                const atmo = new THREE.Mesh(new THREE.SphereGeometry(R * 1.09, 64, 64), new THREE.ShaderMaterial({
+                    vertexShader: 'varying vec3 vN;void main(){vN=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+                    fragmentShader: 'varying vec3 vN;void main(){float i=pow(0.7-dot(vN,vec3(0.,0.,1.)),4.0);gl_FragColor=vec4(0.25,0.55,1.0,1.0)*min(i,1.0);}',
+                    side: THREE.BackSide, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false
+                }));
+                scene.add(atmo);
+
+                // 달
+                const moonPivot = new THREE.Group();
+                moonPivot.rotation.x = 0.09;
+                scene.add(moonPivot);
+                const moon = new THREE.Mesh(new THREE.SphereGeometry(MOON_R, 48, 48), new THREE.MeshPhongMaterial({ color: 0xaaaaaa }));
+                moon.position.x = 7;
+                moonPivot.add(moon);
+
+                // --- 텍스처 로딩 (진행률/오류 처리) ---
+                const mgr = new THREE.LoadingManager();
+                mgr.onProgress = (u, l, t) => setProgress(Math.round(l / t * 100));
+                mgr.onLoad = () => setLoading(false);
+                const tl = new THREE.TextureLoader(mgr);
+                // 이름으로 텍스처를 불러오되 주소를 차례로 시도하고, 모두 실패하면 fail 호출
+                const loadTex = (name, ok, fail, i = 0) => tl.load(TEX_BASES[i] + name, ok, undefined, () =>
+                    i + 1 < TEX_BASES.length ? loadTex(name, ok, fail, i + 1) : (fail && fail()));
+                const setMap = t => { earthMat.map = t; earthMat.needsUpdate = true; earth.visible = true; };
+                loadTex('earth_atmos_2048.jpg', setMap, () =>
+                    setError('지구 텍스처를 불러오지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.'));
+                loadTex('earth_specular_2048.jpg', t => { earthMat.specularMap = t; earthMat.needsUpdate = true; });
+                loadTex('earth_normal_2048.jpg', t => { earthMat.normalMap = t; earthMat.needsUpdate = true; });
+                loadTex('moon_1024.jpg', t => { moon.material.map = t; moon.material.color.set(0xffffff); moon.material.needsUpdate = true; });
+
+                let clouds = null, lights = null;
+                loadTex('earth_clouds_1024.png', t => {
+                    clouds = new THREE.Mesh(new THREE.SphereGeometry(R * 1.01, 96, 96),
+                        new THREE.MeshPhongMaterial({ map: t, transparent: true, depthWrite: false }));
+                    earthGroup.add(clouds);
+                });
+                loadTex('earth_lights_2048.png', t => {
+                    // 태양 반대편(밤)에서만 도시 불빛이 보이도록 하는 셰이더
+                    lights = new THREE.Mesh(new THREE.SphereGeometry(R * 1.003, 96, 96), new THREE.ShaderMaterial({
+                        uniforms: { tex: { value: t }, sun: { value: sun } },
+                        vertexShader: 'varying vec2 vUv;varying vec3 vN;void main(){vUv=uv;vN=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+                        fragmentShader: 'uniform sampler2D tex;uniform vec3 sun;varying vec2 vUv;varying vec3 vN;void main(){float k=smoothstep(0.05,-0.25,dot(normalize(vN),sun));gl_FragColor=vec4(texture2D(tex,vUv).rgb*k*1.4,1.0);}',
+                        blending: THREE.AdditiveBlending, transparent: true, depthWrite: false
+                    }));
+                    earth.add(lights);
+                });
+
+                // --- 시점 이동 / 태양 / 선택 ---
+                const tmp = new THREE.Vector3();
+                const flyTo = (dir, dist) => {
+                    fly = { d0: camera.position.clone().normalize(), d1: dir.clone().normalize(), r0: camera.position.length(), r1: dist, t: 0 };
+                };
+                const realSun = out => { // 현재 UTC 기준 태양 방향 (균시차 무시한 근사)
+                    const d = new Date();
+                    const utcH = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600;
+                    const n = (d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 0)) / 864e5;
+                    const decl = -23.44 * Math.PI / 180 * Math.cos(2 * Math.PI / 365 * (n + 10));
+                    const lon = (12 - utcH) * 15 * Math.PI / 180;
+                    out.set(Math.cos(decl) * Math.cos(lon), Math.sin(decl), -Math.cos(decl) * Math.sin(lon));
+                    return out.applyQuaternion(earthGroup.quaternion);
+                };
+                let selMarker = null;
+                const select = m => {
+                    if (selMarker) { selMarker.scale.setScalar(1); setPin(selMarker.userData.head, PIN_COLOR); }
+                    selMarker = m;
+                    if (m) {
+                        m.scale.setScalar(1.2);
+                        setPin(m.userData.head, PIN_SELECTED);
+                        const c = m.userData.city;
+                        setSelected({ ko: c[0], en: c[1], lat: c[2], lon: c[3], off: c[4], cc: c[5] });
+                        setOpts(o => ({ ...o, auto: false })); // 선택한 도시가 계속 보이도록 자전 정지
+                        flyTo(m.getWorldPosition(tmp), 6);
+                    } else {
+                        setSelected(null);
+                    }
+                };
+                apiRef.current = {
+                    reset: () => flyTo(HOME_DIR, 15),
+                    faceSun: () => flyTo(realSun(new THREE.Vector3()), Math.max(camera.position.length(), 8)),
+                    clear: () => select(null)
+                };
+
+                // --- 클릭(도시 선택) / 호버(위도·경도) ---
+                const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+                const setNdc = e => {
+                    const r = canvas.getBoundingClientRect();
+                    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+                };
+                let down = null, hov = false;
+                const onDown = e => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; };
+                const onUp = e => {
+                    if (!down) return;
+                    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), quick = performance.now() - down.t < 600;
+                    down = null;
+                    if (moved > 6 || !quick || !optsRef.current.cities) return;
+                    setNdc(e);
+                    ray.setFromCamera(ndc, camera);
+                    const hit = ray.intersectObjects([earth, ...markers], false)[0]; // 지구 뒤편 마커는 가려짐
+                    if (hit && hit.object.userData.marker) select(hit.object.userData.marker);
+                };
+                const onMove = e => { if (e.pointerType !== 'touch') { setNdc(e); hov = true; } };
+                const onLeave = () => { hov = false; if (hoverRef.current) hoverRef.current.textContent = ''; };
+                canvas.addEventListener('pointerdown', onDown);
+                canvas.addEventListener('pointerup', onUp);
+                canvas.addEventListener('pointermove', onMove);
+                canvas.addEventListener('pointerleave', onLeave);
+
+                const onResize = () => {
+                    width = mount.clientWidth || window.innerWidth;
+                    height = mount.clientHeight || window.innerHeight;
+                    fitFov();
+                    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
                     renderer.setSize(width, height);
                 };
+                window.addEventListener('resize', onResize);
+                window.addEventListener('orientationchange', onResize);
+                const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+                if (ro) ro.observe(mount);
 
-                window.addEventListener('resize', onWindowResize);
-
-                // --- 애니메이션 루프 ---
+                // --- 애니메이션 루프 (delta 시간 기반) ---
+                const clock = new THREE.Clock();
+                let raf;
                 const animate = () => {
-                    requestAnimationFrame(animate);
+                    raf = requestAnimationFrame(animate);
+                    const dt = Math.min(clock.getDelta(), 0.1), o = optsRef.current;
+                    const spin = o.auto && !o.realtime;
 
-                    const earthMesh = scene.children.find(child => child.isMesh && child.geometry.type === 'SphereGeometry');
-                    if (earthMesh) {
-                        earthMesh.rotation.y += 0.0025; /* 자전 속도 (느리게 설정) */
+                    if (clouds) clouds.visible = o.clouds;
+                    if (lights) lights.visible = o.night;
+                    moonPivot.visible = o.moon;
+                    cityGroup.visible = o.cities;
+                    gridGroup.visible = o.grid;
+
+                    if (o.realtime) {
+                        earth.rotation.y = 0;
+                        if (clouds) clouds.rotation.y = 0;
+                        realSun(sun);
+                    } else {
+                        sun.copy(FIXED_SUN);
+                        if (spin) { earth.rotation.y += 0.15 * dt; if (clouds) clouds.rotation.y += 0.175 * dt; }
                     }
-                    
-                    stars.rotation.y += 0.0001; /* 별 배경 느리게 회전 */
-                    
+                    if (spin) { stars.rotation.y += 0.006 * dt; moonPivot.rotation.y += 0.04 * dt; }
+                    sunLight.position.copy(sun).multiplyScalar(10);
+
+                    if (fly) {
+                        fly.t = Math.min(1, fly.t + dt / 1.2);
+                        const e = fly.t * fly.t * (3 - 2 * fly.t);
+                        const v = fly.d0.clone().lerp(fly.d1, e);
+                        if (v.lengthSq() < 1e-4) v.set(0, 1, 0);
+                        camera.position.copy(v.normalize()).multiplyScalar(fly.r0 + (fly.r1 - fly.r0) * e);
+                        if (fly.t >= 1) fly = null;
+                    }
+
+                    // 확대할수록 회전 감도 낮춤
+                    const k = (camera.position.length() - controls.minDistance) / (controls.maxDistance - controls.minDistance);
+                    controls.rotateSpeed = 0.3 + 0.7 * Math.min(1, Math.max(0, k));
+
+                    if (hov && hoverRef.current) {
+                        hov = false;
+                        ray.setFromCamera(ndc, camera);
+                        const hit = ray.intersectObject(earth, false)[0];
+                        if (hit) {
+                            const p = earth.worldToLocal(hit.point.clone());
+                            const lat = Math.asin(p.y / p.length()) * 180 / Math.PI, lon = Math.atan2(-p.z, p.x) * 180 / Math.PI;
+                            hoverRef.current.textContent = fmtLat(lat) + ' · ' + fmtLon(lon);
+                        } else hoverRef.current.textContent = '';
+                    }
+
                     controls.update();
                     renderer.render(scene, camera);
                 };
-
                 animate();
-                
-                // --- 컴포넌트 정리 (Cleanup) ---
+
+                // --- 정리 ---
                 return () => {
-                    window.removeEventListener('resize', onWindowResize);
-                    controls.removeEventListener('start', handleControlsStart);
-                    canvas.removeEventListener('wheel', handleWheel);
-                    
-                    if (currentMount && renderer.domElement) {
-                        currentMount.removeChild(renderer.domElement);
-                    }
+                    cancelAnimationFrame(raf);
+                    clearTimeout(idle);
+                    window.removeEventListener('resize', onResize);
+                    window.removeEventListener('orientationchange', onResize);
+                    if (ro) ro.disconnect();
+                    canvas.removeEventListener('pointerdown', onDown);
+                    canvas.removeEventListener('pointerup', onUp);
+                    canvas.removeEventListener('pointermove', onMove);
+                    canvas.removeEventListener('pointerleave', onLeave);
+                    controls.dispose();
+                    scene.traverse(obj => {
+                        if (obj.geometry) obj.geometry.dispose();
+                        if (obj.material) {
+                            const m = obj.material;
+                            ['map', 'specularMap', 'normalMap'].forEach(k => m[k] && m[k].dispose());
+                            if (m.uniforms && m.uniforms.tex && m.uniforms.tex.value) m.uniforms.tex.value.dispose();
+                            m.dispose();
+                        }
+                    });
+                    renderer.dispose();
+                    if (canvas.parentNode === mount) mount.removeChild(canvas);
                 };
             }, []);
 
-            return (
-                React.createElement('div', { className: "globe-container", ref: mountRef })
-            );
-        };
+            const toggle = k => {
+                setOpts(o => ({ ...o, [k]: !o[k] }));
+                if (k === 'realtime' && !opts.realtime && apiRef.current.faceSun) apiRef.current.faceSun();
+            };
 
-        const App = () => {
-            return (
-                React.createElement(React.Fragment, null,
-                    React.createElement('div', { className: "info", id: "info-container" },
-                        React.createElement('h1', null, 'Interactive Earth Globe'),
-                        React.createElement('p', null, 'Drag to rotate, scroll to zoom.')
-                    ),
-                    React.createElement(EarthGlobe, null)
+            return h(React.Fragment, null,
+                h('div', {
+                    className: 'globe-container', ref: mountRef, role: 'img',
+                    'aria-label': '3D 지구본. 드래그로 회전하고 스크롤이나 핀치로 확대 및 축소할 수 있습니다.'
+                }),
+                h('div', { className: 'info' + (infoHidden ? ' hidden' : '') },
+                    h('b', null, 'Interactive Earth Globe'),
+                    h('small', null,
+                        isTouch ? '드래그하여 회전 · 핀치로 확대/축소' : '드래그하여 회전 · 스크롤로 확대/축소',
+                        h('br'), '핀(시간대별 대표 도시)을 눌러 현지 시각을 확인해 보세요')
+                ),
+                h('div', { className: 'sr-only', 'aria-live': 'polite' }, selected ? selected.ko + ' 선택됨. ' + selected.cc + ', ' + fmtOffset(selected.off) : ''),
+                loading && !error ? h('div', { className: 'status', role: 'status' }, '지구를 불러오는 중… ' + progress + '%') : null,
+                error ? h('div', { className: 'status error', role: 'alert' }, error) : null,
+                h('div', { className: 'readout', ref: hoverRef, 'aria-hidden': 'true' }),
+                h('div', { className: 'dock' },
+                    selected ? h('div', { className: 'card', role: 'group', 'aria-label': '도시 정보' },
+                        h('strong', null, selected.ko + ' (' + selected.en + ')'),
+                        h('span', null, selected.cc + ' · ' + fmtOffset(selected.off) + ' (서머타임 미적용)'),
+                        h('span', { className: 'clock', role: 'timer' }, '🕒 ' + fmtClock(now, selected.off)),
+                        h('span', null, fmtLat(selected.lat) + ' · ' + fmtLon(selected.lon)),
+                        h('button', { className: 'x', type: 'button', 'aria-label': '도시 정보 닫기', onClick: () => apiRef.current.clear() }, '×')
+                    ) : null,
+                    opts.grid ? h('div', { className: 'legend' },
+                        h('span', { className: 'lg' }, h('i', { style: { background: '#ff6b6b' } }), '적도 (위도 0°)'),
+                        h('span', { className: 'lg' }, h('i', { style: { background: '#5ad1ff' } }), '본초자오선 (경도 0°)'),
+                        h('span', { className: 'lg' }, h('i', { style: { background: 'rgba(255,255,255,.55)' } }), '15° 간격 위도·경도선')
+                    ) : null,
+                    h('div', { className: 'toolbar' + (edge.l ? ' fade-l' : '') + (edge.r ? ' fade-r' : ''), ref: toolbarRef, role: 'toolbar', 'aria-label': '지구본 설정' },
+                        OPTS.map(([k, icon, label]) => h('button', {
+                            key: k, type: 'button', 'aria-pressed': opts[k], 'aria-label': label, title: label,
+                            disabled: k === 'auto' && opts.realtime, onClick: () => toggle(k)
+                        }, icon + ' ' + label)),
+                        h('button', { type: 'button', className: 'reset', 'aria-label': '시점 초기화', title: '시점 초기화', onClick: () => apiRef.current.reset && apiRef.current.reset() }, '🧭 시점 초기화')
+                    )
                 )
             );
         };
 
-        const container = document.getElementById('root');
-        const root = ReactDOM.createRoot(container);
-        root.render(React.createElement(App, null));
+        ReactDOM.createRoot(document.getElementById('root')).render(h(EarthGlobe, null));
     </script>
 </body>
 
 </html>
-
